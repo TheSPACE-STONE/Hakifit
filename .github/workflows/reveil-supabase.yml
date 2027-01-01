@@ -2,7 +2,7 @@ name: Réveil Supabase
 
 on:
   schedule:
-    - cron: "12 6 * * 1,4"
+    - cron: "23 5 * * *"
   workflow_dispatch:
 
 jobs:
@@ -10,14 +10,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Interroger la base
+        env:
+          CLE: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          code=$(curl -s -o /tmp/reponse.txt -w "%{http_code}" \
-            "https://ivaaunfmlnmqkvcoylpi.supabase.co/rest/v1/profiles?select=id&limit=1" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
-          echo "Code HTTP : $code"
-          cat /tmp/reponse.txt
-          if [ "$code" = "000" ]; then
-            echo "::error::Supabase n'a pas répondu — le projet est peut-être en pause."
+          if [ -z "$CLE" ]; then
+            echo "::error::Le secret SUPABASE_ANON_KEY est vide ou absent du dépôt."
             exit 1
           fi
+
+          interroger() {
+            curl -s -o /tmp/reponse.txt -w "%{http_code}" --max-time 30 \
+              "https://ivaaunfmlnmqkvcoylpi.supabase.co/rest/v1/profiles?select=id&limit=1" \
+              -H "apikey: $CLE" \
+              -H "Authorization: Bearer $CLE"
+          }
+
+          code=$(interroger)
+          echo "Code HTTP : $code"
+
+          if [ "$code" != "200" ]; then
+            echo "Réponse : $(cat /tmp/reponse.txt)"
+            echo "Deuxième essai dans 30 secondes…"
+            sleep 30
+            code=$(interroger)
+            echo "Code HTTP (2e essai) : $code"
+          fi
+
+          echo "Réponse : $(cat /tmp/reponse.txt)"
+
+          case "$code" in
+            200)
+              echo "Projet éveillé."
+              ;;
+            000)
+              echo "::error::Aucune réponse — le projet est probablement déjà en pause. Il faut le relancer à la main depuis le tableau de bord Supabase (bouton Resume project)."
+              exit 1
+              ;;
+            401|403)
+              echo "::error::Réponse $code — la clé anon est refusée. Le secret SUPABASE_ANON_KEY ne correspond plus à la clé du projet."
+              exit 1
+              ;;
+            *)
+              echo "::error::Réponse inattendue $code — voir le corps de la réponse ci-dessus."
+              exit 1
+              ;;
+          esac
